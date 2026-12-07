@@ -127,23 +127,24 @@ public class JsonParserTest {
 
         assertEquals(Collections.singletonMap(millis("2020-07-01T10:00:00Z"), 10.0),
                 samplesFor(jsonParser.getResult(), "1001:Value"));
+        assertTrue(jsonParser.isReadoutWindowConfirmed());
     }
 
     @Test
-    void confirmsOnlySuccessfullyParsedWindowsWithNoMatchingRecords() throws JEVisException {
+    void confirmsSuccessfullyParsedWindowsEvenWithNoMatchingRecords() throws JEVisException {
         setting(parserJEVisObject, JC.Parser.JSONParser.a_recordFilter, "{\"press no\":[1]}");
         jsonParser.initialize(parserJEVisObject);
 
         parseReadout("[{\"press no\":2}]");
-        assertTrue(jsonParser.isEmptyReadoutConfirmed());
+        assertTrue(jsonParser.isReadoutWindowConfirmed());
         parseReadout("[]");
-        assertTrue(jsonParser.isEmptyReadoutConfirmed());
+        assertTrue(jsonParser.isReadoutWindowConfirmed());
         parseReadout("[] {}");
-        assertFalse(jsonParser.isEmptyReadoutConfirmed());
+        assertFalse(jsonParser.isReadoutWindowConfirmed());
         parseReadout("[{\"error\":\"test\"}]");
-        assertFalse(jsonParser.isEmptyReadoutConfirmed());
+        assertFalse(jsonParser.isReadoutWindowConfirmed());
         parseReadout("{\"error\":\"test\"}");
-        assertFalse(jsonParser.isEmptyReadoutConfirmed());
+        assertFalse(jsonParser.isReadoutWindowConfirmed());
     }
 
     private void parseReadout(String input) {

@@ -30,7 +30,7 @@ public class JEVisJSONParser implements Parser {
     JEVisObject parserObject;
     List<Result> results = new ArrayList<>();
     private DateTimeZone timeZone;
-    private boolean emptyReadoutConfirmed;
+    private boolean readoutWindowConfirmed;
 
     private static String getStatusOkCondition(JEVisObject jsonChannel, String stausValueOk) throws JEVisException {
         String statusOK = null;
@@ -115,7 +115,7 @@ public class JEVisJSONParser implements Parser {
 
     @Override
     public void parse(List<InputStream> input, DateTimeZone timezone) {
-        emptyReadoutConfirmed = false;
+        readoutWindowConfirmed = false;
         try {
             this.timeZone = timezone;
             String recordFilter = getSetting(parserObject, JC.Parser.JSONParser.a_recordFilter, "");
@@ -194,18 +194,21 @@ public class JEVisJSONParser implements Parser {
                 }
             }
         }
+        readoutWindowConfirmed = validResponse && !jsonChannels.isEmpty();
         if (records.isEmpty()) {
-            emptyReadoutConfirmed = validResponse && !jsonChannels.isEmpty();
             return;
         }
 
+        int previousResultCount = results.size();
         for (JEVisObject channel : jsonChannels) {
             try {
                 results.addAll(parseFilteredChannel(channel, records));
             } catch (Exception e) {
+                readoutWindowConfirmed = false;
                 logger.error("Could not map filtered JSON records for {}", channel, e);
             }
         }
+        readoutWindowConfirmed &= results.size() > previousResultCount;
     }
 
     private List<Result> parseFilteredChannel(JEVisObject channel, List<JsonNode> records) throws IOException, JEVisException {
@@ -236,6 +239,9 @@ public class JEVisJSONParser implements Parser {
         for (JsonNode record : records) {
             JsonNode array = mapping.arrayPath == null ? null : JSONRecordMapping.field(record, mapping.arrayPath);
             if (array != null && !array.isArray()) {
+                if (!array.isMissingNode() && !array.isNull()) {
+                    readoutWindowConfirmed = false;
+                }
                 continue;
             }
             Iterable<JsonNode> entries = array == null ? Collections.singletonList(record) : array;
@@ -252,6 +258,7 @@ public class JEVisJSONParser implements Parser {
                 DateTime date = parseDateTime(dateNode.asText(), datePath, dateFormat, formatter, epochMillis, sampleZone);
                 Object value = convertValues(regexValues(Collections.singletonList(valueNode), regex), valueFormat).get(0);
                 if (date == null || value == null) {
+                    readoutWindowConfirmed = false;
                     continue;
                 }
                 if (mapping.sumAtSameTime) {
@@ -408,8 +415,8 @@ public class JEVisJSONParser implements Parser {
     }
 
     @Override
-    public boolean isEmptyReadoutConfirmed() {
-        return emptyReadoutConfirmed;
+    public boolean isReadoutWindowConfirmed() {
+        return readoutWindowConfirmed;
     }
 
     @Override

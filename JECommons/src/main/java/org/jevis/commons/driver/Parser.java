@@ -56,9 +56,9 @@ public interface Parser {
     List<Result> getResult();
 
     /**
-     * Whether the last parse successfully read the response and found no matching records.
+     * Whether the last parse completed a response that can advance a bounded readout.
      */
-    default boolean isEmptyReadoutConfirmed() {
+    default boolean isReadoutWindowConfirmed() {
         return false;
     }
 

@@ -46,17 +46,21 @@ public class JEVisHTTPDataSource implements DataSource {
         }
     }
 
-    static boolean advanceEmptyReadout(JEVisObject channel, DateTime windowEnd) throws JEVisException {
-        if (windowEnd == null) {
+    static boolean finishHistoricalReadout(JEVisObject channel, List<Result> results,
+                                           Importer importer, DateTime windowEnd) throws JEVisException {
+        if (!results.isEmpty() && importer.importResult(results) == null) {
+            logger.error("Result import failed or was incomplete for channel {} - Last Readout unchanged", channel.getID());
             return false;
         }
         JEVisType lastReadoutType = channel.getJEVisClass().getType(HTTPChannelTypes.LAST_READOUT);
         DateTime storedReadout = DatabaseHelper.getObjectAsDate(channel, lastReadoutType);
         if (!windowEnd.isAfter(storedReadout)) {
+            logger.info("Readout window for channel {} ends at {} - Last Readout remains at {}",
+                    channel.getID(), windowEnd, storedReadout);
             return false;
         }
-        logger.info("No matching records for channel {}:{} - advancing Last Readout to {}",
-                channel.getID(), channel.getName(), windowEnd);
+        logger.info("Completed readout window for channel {}:{} with {} values - advancing Last Readout to {}",
+                channel.getID(), channel.getName(), results.size(), windowEnd);
         JEVisImporterAdapter.setLastReadout(channel, windowEnd);
         return true;
     }
@@ -203,8 +207,16 @@ public class JEVisHTTPDataSource implements DataSource {
                     results.addAll(parser.getResult());
                 }
 
-                if (!results.isEmpty()) {
+                DateTime confirmedWindowEnd = parser.isReadoutWindowConfirmed()
+                        ? _httpdatasource.getCompletedHistoricalWindowEnd() : null;
+                if (confirmedWindowEnd != null) {
+                    finishHistoricalReadout(channel, results, _importer, confirmedWindowEnd);
+                } else if (!results.isEmpty()) {
                     JEVisImporterAdapter.importResultsWithLastReadoutOffset(results, _importer, channel, 0);
+                } else {
+                    logger.info("No results for channel {}:{} - Last Readout unchanged", channel.getID(), channel.getName());
+                }
+                if (!results.isEmpty()) {
                     for (InputStream inputStream : input) {
                         try {
                             inputStream.close();
@@ -212,9 +224,6 @@ public class JEVisHTTPDataSource implements DataSource {
                             logger.warn("could not close input stream: {}", ex.getMessage());
                         }
                     }
-                } else if (!parser.isEmptyReadoutConfirmed()
-                        || !advanceEmptyReadout(channel, _httpdatasource.getCompletedHistoricalWindowEnd())) {
-                    logger.info("No results for channel {}:{} - Last Readout unchanged", channel.getID(), channel.getName());
                 }
             } catch (MalformedURLException ex) {
                 logger.error("MalformedURLException. For channel {}:{}. {}", channel.getID(), channel.getName(), ex.getMessage());

@@ -6,12 +6,16 @@ import org.apache.http.util.EntityUtils;
 import org.jevis.api.*;
 import org.jevis.commons.classes.JC;
 import org.jevis.commons.driver.DataCollectorTypes;
+import org.jevis.commons.driver.Importer;
+import org.jevis.commons.driver.Result;
 import org.joda.time.DateTime;
 import org.joda.time.DateTimeZone;
 import org.junit.jupiter.api.Test;
 
 import java.net.InetSocketAddress;
 import java.nio.charset.StandardCharsets;
+import java.util.Collections;
+import java.util.List;
 import java.util.concurrent.atomic.AtomicInteger;
 import java.util.concurrent.atomic.AtomicReference;
 
@@ -110,15 +114,18 @@ class HTTPReadoutWindowTest {
     }
 
     @Test
-    void advancesTheStoredReadoutOnlyForward() throws Exception {
+    void advancesPastTheLastMeasurementOnlyAfterASuccessfulImport() throws Exception {
         JEVisObject channel = mock(JEVisObject.class);
         JEVisClass channelClass = mock(JEVisClass.class);
         JEVisType lastReadoutType = mock(JEVisType.class);
         JEVisAttribute attribute = mock(JEVisAttribute.class);
         JEVisSample previous = mock(JEVisSample.class);
         JEVisSample next = mock(JEVisSample.class);
-        DateTime stored = DateTime.parse("2020-07-01T10:00:00Z");
-        DateTime end = stored.plusHours(1);
+        DateTime stored = DateTime.parse("2026-08-03T17:07:57+02:00");
+        DateTime measurement = DateTime.parse("2026-08-03T17:07:58+02:00");
+        DateTime end = stored.plusHours(24);
+        List<Result> results = Collections.singletonList(new Result("1001:Value", 10.0, measurement));
+        Importer importer = mock(Importer.class);
         when(channel.getJEVisClass()).thenReturn(channelClass);
         when(channelClass.getType(DataCollectorTypes.Channel.LAST_READOUT)).thenReturn(lastReadoutType);
         when(channel.getAttribute(lastReadoutType)).thenReturn(attribute);
@@ -128,9 +135,12 @@ class HTTPReadoutWindowTest {
         when(previous.getValueAsString()).thenReturn(stored.toString());
         when(attribute.buildSample(any(DateTime.class), eq(end.toString()))).thenReturn(next);
 
-        assertFalse(JEVisHTTPDataSource.advanceEmptyReadout(channel, null));
-        assertFalse(JEVisHTTPDataSource.advanceEmptyReadout(channel, stored.minusMinutes(1)));
-        assertTrue(JEVisHTTPDataSource.advanceEmptyReadout(channel, end));
+        assertFalse(JEVisHTTPDataSource.finishHistoricalReadout(channel, Collections.emptyList(), importer, stored.minusMinutes(1)));
+        assertFalse(JEVisHTTPDataSource.finishHistoricalReadout(channel, results, importer, end));
+        verify(next, never()).commit();
+
+        when(importer.importResult(results)).thenReturn(measurement);
+        assertTrue(JEVisHTTPDataSource.finishHistoricalReadout(channel, results, importer, end));
         verify(next).commit();
     }
 }
