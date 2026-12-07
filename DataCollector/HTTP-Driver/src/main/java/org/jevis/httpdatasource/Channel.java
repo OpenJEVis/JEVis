@@ -16,6 +16,7 @@ public class Channel {
     private DateTime _lastReadout;
     private JEVisObject channelObject;
     private DateTime nextReadout;
+    private Long maxReadoutSeconds;
     private String getRequestBody;
 
     public String getPath() {
@@ -48,6 +49,14 @@ public class Channel {
 
     public void setNextReadout(DateTime nextReadout) {
         this.nextReadout = nextReadout;
+    }
+
+    public Long getMaxReadoutSeconds() {
+        return maxReadoutSeconds;
+    }
+
+    public void setMaxReadoutSeconds(Long maxReadoutSeconds) {
+        this.maxReadoutSeconds = maxReadoutSeconds;
     }
 
     public String getGetRequestBody() {

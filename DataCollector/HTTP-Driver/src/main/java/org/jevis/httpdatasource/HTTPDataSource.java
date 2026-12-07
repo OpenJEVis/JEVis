@@ -27,7 +27,6 @@ import org.apache.http.util.EntityUtils;
 import org.apache.logging.log4j.LogManager;
 import org.apache.logging.log4j.Logger;
 import org.jevis.api.JEVisAttribute;
-import org.jevis.api.JEVisObject;
 import org.jevis.commons.driver.DataCollectorTypes;
 import org.jevis.commons.driver.DataSourceHelper;
 import org.jevis.commons.driver.ParameterHelper;
@@ -125,100 +124,10 @@ public class HTTPDataSource {
         return endDateTime;
     }
 
-    /**
-     * @param channel
-     * @return
-     */
-    public List<InputStream> sendSampleRequest(Channel channel) throws Exception {
-        logger.info("sendSampleRequest to http channel: {}:{}", channel.getChannelObject().getName(), channel.getChannelObject().getID());
-
-        String channelID = channel.getChannelObject().getID().toString();
-        List<InputStream> answer = new ArrayList<>();
-
-        this.statusLine = null;
-
-        CloseableHttpClient client = getOrBuildHttpClient(channelID);
-
-        String path = channel.getPath();
-        lastReadout = channel.getLastReadout();
-
-        endDateTime = getCurrentTime(channel.getChannelObject(), lastReadout);
-
-        if (path.startsWith("/")) {
-            path = path.substring(1);
-        }
-
-        ParameterHelper parameterHelper = new ParameterHelper(lastReadout, endDateTime);
-        path = parameterHelper.getNewPath(path, channel.getChannelObject());
-
-        logger.debug("[{}] Connection Setting: Server: {} User: {} PW: {} authScheme: {}", channelID, serverURL, userName, password, authScheme);
-        PathFollower pathFollower = new PathFollower(channel.getChannelObject());
-
-        normalizeServerURL(channelID);
-        ensureBearerToken(client, channelID);
-
-        RequestConfig requestConfig = RequestConfig.custom()
-                .setConnectTimeout(connectionTimeout * 1000)
-                .setSocketTimeout(readTimeout * 1000)
-                .build();
-
-        String contentURL = path;
-        contentURL = DataSourceHelper.replaceDateFromUntil(lastReadout, new DateTime(), contentURL, timeZone);
-        contentURL = HTTPDataSource.FixURL(contentURL);
-        logger.debug("[{}] Channel URL: {}", channelID, contentURL);
-
-        String getRequest;
-        if (pathFollower.isActive()) {
-            logger.debug("[{}] Using Dynamic Link", channelID);
-            pathFollower.setConnection(client, requestConfig);
-            getRequest = pathFollower.startFetching(serverURL, contentURL);
-            logger.debug("[{}] Final target url after following links: {}", channelID, getRequest);
-        } else {
-            getRequest = serverURL + contentURL;
-        }
-        logger.info("[{}] Sending HTTP GET: {}", channelID, getRequest);
-
-        HttpGetWithBody get = new HttpGetWithBody(getRequest);
-        get.setConfig(requestConfig);
-        if (authScheme.equals(AUTH_SCHEME.BEARER)) {
-            if (bearerToken == null || bearerToken.isEmpty()) {
-                logger.error("[{}] BEARER auth: no token available — sending request without Authorization header (will likely fail with 401)", channelID);
-            } else {
-                get.addHeader("Authorization", "Bearer " + bearerToken);
-            }
-            get.addHeader("Accept", "application/json");
-            get.addHeader("Content-Type", "application/json");
-            if (channel.getGetRequestBody() != null) {
-                String requestBody = parameterHelper.fillVariables(channel.getGetRequestBody(), channel.getChannelObject());
-                get.setEntity(new StringEntity(requestBody, StandardCharsets.UTF_8));
-            }
-        }
-
-        try {
-            URL parsedUrl = new URL(getRequest);
-            java.net.InetAddress resolved = java.net.InetAddress.getByName(parsedUrl.getHost());
-            logger.info("[{}] Resolved host '{}' -> {}", channelID, parsedUrl.getHost(), resolved.getHostAddress());
-        } catch (Exception dnsEx) {
-            logger.warn("[{}] DNS resolution failed for URL '{}': {}", channelID, getRequest, dnsEx.getMessage());
-        }
-
-        try (CloseableHttpResponse oResponse = client.execute(get)) {
-            statusLine = oResponse.getStatusLine();
-            logger.info("[{}] HTTP response status code: {}", channelID, oResponse.getStatusLine());
-
-            if (oResponse.getStatusLine().getStatusCode() == 200) {
-                channel.setNextReadout(endDateTime);
-            }
-            HttpEntity oEntity = oResponse.getEntity();
-            String oXmlString = EntityUtils.toString(oEntity);
-            logger.debug("[{}] Content length to parse: {}", channelID, oXmlString.length());
-            logger.debug("[{}] Content to parse: {}", channelID, oXmlString);
-            EntityUtils.consume(oEntity);
-            InputStream stream = new ByteArrayInputStream(oXmlString.getBytes(StandardCharsets.UTF_8));
-            answer.add(stream);
-        }
-
-        return answer;
+    private static boolean replacesReadoutEnd(String template, String request) {
+        return template.contains("{CURRENT_TS}") && !request.contains("{CURRENT_TS}")
+                || template.contains("{CURRENT_TS2}") && !request.contains("{CURRENT_TS2}")
+                || template.contains("${DU:") && !request.contains("${DU:");
     }
 
     private CloseableHttpClient getOrBuildHttpClient(String channelID) throws Exception {
@@ -430,27 +339,129 @@ public class HTTPDataSource {
         this.ssl = _ssl;
     }
 
-    private DateTime getCurrentTime(JEVisObject channel, DateTime lastReadout) {
-        try {
-            if (lastReadout == null) {
-                return DateTime.now().withZone(getDateTimeZone());
+    private static DateTime limitReadoutEnd(DateTime start, DateTime end, Long seconds) {
+        if (seconds == null || seconds <= 0 || seconds > (end.getMillis() - start.getMillis()) / 1000) {
+            return end;
+        }
+        return start.plus(seconds * 1000).withZone(end.getZone());
+    }
+
+    /**
+     * @param channel
+     * @return
+     */
+    public List<InputStream> sendSampleRequest(Channel channel) throws Exception {
+        logger.info("sendSampleRequest to http channel: {}:{}", channel.getChannelObject().getName(), channel.getChannelObject().getID());
+
+        String channelID = channel.getChannelObject().getID().toString();
+        List<InputStream> answer = new ArrayList<>();
+
+        this.statusLine = null;
+
+        CloseableHttpClient client = getOrBuildHttpClient(channelID);
+
+        String pathTemplate = channel.getPath();
+        lastReadout = channel.getLastReadout();
+
+        endDateTime = getCurrentTime(channel);
+
+        String path = pathTemplate.startsWith("/") ? pathTemplate.substring(1) : pathTemplate;
+
+        ParameterHelper parameterHelper = new ParameterHelper(lastReadout, endDateTime);
+        path = parameterHelper.getNewPath(path, channel.getChannelObject());
+
+        logger.debug("[{}] Connection Setting: Server: {} User: {} PW: {} authScheme: {}", channelID, serverURL, userName, password, authScheme);
+        PathFollower pathFollower = new PathFollower(channel.getChannelObject());
+
+        normalizeServerURL(channelID);
+        ensureBearerToken(client, channelID);
+
+        RequestConfig requestConfig = RequestConfig.custom()
+                .setConnectTimeout(connectionTimeout * 1000)
+                .setSocketTimeout(readTimeout * 1000)
+                .build();
+
+        String contentURL = path;
+        contentURL = DataSourceHelper.replaceDateFromUntil(lastReadout, endDateTime, contentURL, timeZone);
+        contentURL = HTTPDataSource.FixURL(contentURL);
+        logger.debug("[{}] Channel URL: {}", channelID, contentURL);
+
+        String getRequest;
+        if (pathFollower.isActive()) {
+            logger.debug("[{}] Using Dynamic Link", channelID);
+            pathFollower.setConnection(client, requestConfig);
+            getRequest = pathFollower.startFetching(serverURL, contentURL);
+            logger.debug("[{}] Final target url after following links: {}", channelID, getRequest);
+        } else {
+            getRequest = serverURL + contentURL;
+        }
+        logger.info("[{}] Sending HTTP GET: {}", channelID, getRequest);
+
+        HttpGetWithBody get = new HttpGetWithBody(getRequest);
+        get.setConfig(requestConfig);
+        boolean sendsReadoutEnd = replacesReadoutEnd(pathTemplate, contentURL);
+        if (authScheme.equals(AUTH_SCHEME.BEARER)) {
+            if (bearerToken == null || bearerToken.isEmpty()) {
+                logger.error("[{}] BEARER auth: no token available — sending request without Authorization header (will likely fail with 401)", channelID);
+            } else {
+                get.addHeader("Authorization", "Bearer " + bearerToken);
             }
-            JEVisAttribute chunkAttr = channel.getAttribute("Chunk Size(s)");
-            if (chunkAttr != null && chunkAttr.hasSample()) {
-                int chunkSeconds = chunkAttr.getLatestSample().getValueAsDouble().intValue();
-                if (DateTime.now().isBefore(lastReadout.plusSeconds(chunkSeconds))) {
-                    logger.debug("Channel {}:{} using now as current time", channel.getName(), channel.getID());
-                    return DateTime.now();
-                } else {
-                    logger.debug("Channel {}:{} using now + chunk size in seconds as current time", channel.getName(), channel.getID());
-                    return lastReadout.plusSeconds(chunkSeconds);
-                }
+            get.addHeader("Accept", "application/json");
+            get.addHeader("Content-Type", "application/json");
+            if (channel.getGetRequestBody() != null) {
+                String requestBody = parameterHelper.fillVariables(channel.getGetRequestBody(), channel.getChannelObject());
+                get.setEntity(new StringEntity(requestBody, StandardCharsets.UTF_8));
+                sendsReadoutEnd |= replacesReadoutEnd(channel.getGetRequestBody(), requestBody);
             }
-        } catch (Exception e) {
-            logger.error(e);
+        }
+        if (channel.getMaxReadoutSeconds() != null && channel.getMaxReadoutSeconds() > 0 && !sendsReadoutEnd) {
+            logger.warn("[{}] Max Readout is set, but the HTTP request does not use a readout end parameter", channelID);
         }
 
-        return DateTime.now().withZone(getDateTimeZone());
+        try {
+            URL parsedUrl = new URL(getRequest);
+            java.net.InetAddress resolved = java.net.InetAddress.getByName(parsedUrl.getHost());
+            logger.info("[{}] Resolved host '{}' -> {}", channelID, parsedUrl.getHost(), resolved.getHostAddress());
+        } catch (Exception dnsEx) {
+            logger.warn("[{}] DNS resolution failed for URL '{}': {}", channelID, getRequest, dnsEx.getMessage());
+        }
+
+        try (CloseableHttpResponse oResponse = client.execute(get)) {
+            statusLine = oResponse.getStatusLine();
+            logger.info("[{}] HTTP response status code: {}", channelID, oResponse.getStatusLine());
+
+            if (oResponse.getStatusLine().getStatusCode() == 200) {
+                channel.setNextReadout(endDateTime);
+            }
+            HttpEntity oEntity = oResponse.getEntity();
+            String oXmlString = EntityUtils.toString(oEntity);
+            logger.debug("[{}] Content length to parse: {}", channelID, oXmlString.length());
+            logger.debug("[{}] Content to parse: {}", channelID, oXmlString);
+            EntityUtils.consume(oEntity);
+            InputStream stream = new ByteArrayInputStream(oXmlString.getBytes(StandardCharsets.UTF_8));
+            answer.add(stream);
+        }
+
+        return answer;
+    }
+
+    private DateTime getCurrentTime(Channel channel) {
+        DateTime now = DateTime.now(getDateTimeZone());
+        DateTime start = channel.getLastReadout();
+        if (start == null) {
+            return now;
+        }
+        DateTime end = limitReadoutEnd(start, now, channel.getMaxReadoutSeconds());
+        try {
+            JEVisAttribute chunkAttr = channel.getChannelObject().getAttribute("Chunk Size(s)");
+            if (chunkAttr != null && chunkAttr.hasSample()) {
+                long chunkSeconds = chunkAttr.getLatestSample().getValueAsDouble().longValue();
+                return limitReadoutEnd(start, end, chunkSeconds);
+            }
+        } catch (Exception e) {
+            logger.error("Could not read Chunk Size(s) for HTTP channel {}", channel.getChannelObject().getID(), e);
+        }
+        return end;
     }
 
     public String getName() {

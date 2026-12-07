@@ -245,6 +245,7 @@ public class JEVisHTTPDataSource implements DataSource {
             }
 
             httpChannel.setLastReadout(lastReadout);
+            httpChannel.setMaxReadoutSeconds(DatabaseHelper.getObjectAsLong(channel, channelClass.getType(HTTPChannelTypes.MAX_READOUT)));
             httpChannel.setPath(path);
             httpChannel.setGetRequestBody(getRequestBody);
             httpChannel.setChannelObject(channel);
