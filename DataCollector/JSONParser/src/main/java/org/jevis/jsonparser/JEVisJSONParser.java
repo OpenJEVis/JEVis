@@ -3,10 +3,7 @@ package org.jevis.jsonparser;
 import com.fasterxml.jackson.databind.JsonNode;
 import org.apache.logging.log4j.LogManager;
 import org.apache.logging.log4j.Logger;
-import org.jevis.api.JEVisClass;
-import org.jevis.api.JEVisException;
-import org.jevis.api.JEVisObject;
-import org.jevis.api.JEVisType;
+import org.jevis.api.*;
 import org.jevis.commons.DatabaseHelper;
 import org.jevis.commons.classes.JC;
 import org.jevis.commons.driver.DataCollectorTypes;
@@ -20,11 +17,9 @@ import org.joda.time.format.DateTimeFormatter;
 import org.joda.time.format.DateTimeFormatterBuilder;
 import org.joda.time.format.ISODateTimeFormat;
 
+import java.io.IOException;
 import java.io.InputStream;
-import java.util.ArrayList;
-import java.util.HashMap;
-import java.util.List;
-import java.util.Map;
+import java.util.*;
 import java.util.regex.Matcher;
 import java.util.regex.Pattern;
 import java.util.stream.Collectors;
@@ -111,10 +106,21 @@ public class JEVisJSONParser implements Parser {
 
     }
 
+    private static String getSetting(JEVisObject object, String attributeName, String fallback) throws JEVisException {
+        JEVisAttribute attribute = object.getAttribute(attributeName);
+        return attribute != null && attribute.hasSample()
+                ? Objects.toString(attribute.getLatestSample().getValueAsString(), fallback) : fallback;
+    }
+
     @Override
     public void parse(List<InputStream> input, DateTimeZone timezone) {
         try {
             this.timeZone = timezone;
+            String recordFilter = getSetting(parserObject, JC.Parser.JSONParser.a_recordFilter, "");
+            if (!recordFilter.trim().isEmpty()) {
+                parseFilteredRecords(input, JSONRecordMapping.readFilter(recordFilter));
+                return;
+            }
             String dateTimePath = parserObject.getAttribute(JC.Parser.JSONParser.a_dateTimePath).hasSample() ?
                     parserObject.getAttribute(JC.Parser.JSONParser.a_dateTimePath).getLatestSample().getValueAsString() :
                     "";
@@ -162,6 +168,86 @@ public class JEVisJSONParser implements Parser {
         }
 
 
+    }
+
+    private void parseFilteredRecords(List<InputStream> input, Map<String, List<JsonNode>> filter) {
+        List<JsonNode> records = new ArrayList<>();
+        for (InputStream stream : input) {
+            JsonNode root = new JSONParser(stream).getRootObject().orElse(null);
+            if (root == null || !root.isArray()) {
+                logger.warn("Record Filter expects a JSON array at the root");
+                continue;
+            }
+            root.forEach(record -> {
+                if (record.isObject() && JSONRecordMapping.matches(record, filter)) {
+                    records.add(record);
+                }
+            });
+        }
+
+        for (JEVisObject channel : jsonChannels) {
+            try {
+                results.addAll(parseFilteredChannel(channel, records));
+            } catch (Exception e) {
+                logger.error("Could not map filtered JSON records for {}", channel, e);
+            }
+        }
+    }
+
+    private List<Result> parseFilteredChannel(JEVisObject channel, List<JsonNode> records) throws IOException, JEVisException {
+        String valuePath = getSetting(channel, DataCollectorTypes.Channel.JSONChannel.DATA_POINT_PATH, "");
+        if (valuePath.trim().isEmpty()) {
+            return Collections.emptyList();
+        }
+        JSONRecordMapping mapping = JSONRecordMapping.read(
+                getSetting(channel, DataCollectorTypes.Channel.JSONChannel.RECORD_MAPPING, ""));
+        String defaultDatePath = getSetting(parserObject, JC.Parser.JSONParser.a_dateTimePath, "");
+        String datePath = getSetting(channel, DataCollectorTypes.Channel.JSONChannel.DATE_TIME_PATH, defaultDatePath);
+        if (datePath.trim().isEmpty()) {
+            throw new IllegalArgumentException("Filtered JSON data points require a Date Time Path");
+        }
+        String defaultDateFormat = getSetting(parserObject, JC.Parser.JSONParser.a_dateTimeFormat, "");
+        String dateFormat = getSetting(channel, DataCollectorTypes.Channel.JSONChannel.DATE_TIME_FORMAT, defaultDateFormat);
+        String valueFormat = getSetting(channel, DataCollectorTypes.Channel.JSONChannel.VALUE_FORMAT, "String");
+        if (mapping.sumAtSameTime && !valueFormat.equals("Double")) {
+            throw new IllegalArgumentException("sumAtSameTime requires Double values");
+        }
+        boolean epochMillis = dateFormat.equalsIgnoreCase("EPOCHMILLISECONDS");
+        DateTimeZone sampleZone = mapping.timeZone == null ? timeZone : DateTimeZone.forID(mapping.timeZone);
+        DateTimeFormatter formatter = epochMillis ? null : getDateTimeFormatter(dateFormat).withZone(sampleZone);
+        String statusPath = getSetting(channel, DataCollectorTypes.Channel.JSONChannel.STATUS_PATH, "");
+        String statusOK = getSetting(channel, DataCollectorTypes.Channel.JSONChannel.STAUS_VALUE_OK, "");
+        String regex = getSetting(channel, DataCollectorTypes.Channel.JSONChannel.REGEX, "");
+        Map<DateTime, Object> values = new HashMap<>();
+        for (JsonNode record : records) {
+            JsonNode array = mapping.arrayPath == null ? null : JSONRecordMapping.field(record, mapping.arrayPath);
+            if (array != null && !array.isArray()) {
+                continue;
+            }
+            Iterable<JsonNode> entries = array == null ? Collections.singletonList(record) : array;
+            for (JsonNode entry : entries) {
+                if (!JSONRecordMapping.matches(entry, mapping.filter)
+                        || (!statusPath.isEmpty() && !JSONRecordMapping.field(entry, statusPath).asText().equals(statusOK))) {
+                    continue;
+                }
+                JsonNode valueNode = JSONRecordMapping.field(entry, valuePath);
+                JsonNode dateNode = JSONRecordMapping.field(mapping.parentTimestamp ? record : entry, datePath);
+                if (!valueNode.isValueNode() || valueNode.isNull() || !dateNode.isValueNode() || dateNode.isNull()) {
+                    continue;
+                }
+                DateTime date = parseDateTime(dateNode.asText(), datePath, dateFormat, formatter, epochMillis, sampleZone);
+                Object value = convertValues(regexValues(Collections.singletonList(valueNode), regex), valueFormat).get(0);
+                if (date == null || value == null) {
+                    continue;
+                }
+                if (mapping.sumAtSameTime) {
+                    values.merge(date, value, (first, second) -> (Double) first + (Double) second);
+                } else if (values.put(date, value) != null) {
+                    logger.error("Duplicate timestamp {} for filtered JSON path {}", date, valuePath);
+                }
+            }
+        }
+        return getResults(getTargetValueAttribute(channel), values);
     }
 
     private List<DateTime> getDateTimes(String dateTimePath, JSONParser jsonParser, String formatOverride) throws JEVisException {
@@ -268,30 +354,29 @@ public class JEVisJSONParser implements Parser {
         return DateTimeFormat.forPattern(pattern);
     }
 
-    private List<DateTime> convertDateTime(String dateTimePath, JSONParser jsonParser, String dateTimeFormat) {
-        DateTimeFormatter FMT = null;
-        boolean epochMillis = dateTimeFormat.equalsIgnoreCase("EPOCHMILLISECONDS");
-        if (dateTimeFormat.isEmpty() || dateTimeFormat.equalsIgnoreCase("ISO8601")) {
-            FMT = ISODateTimeFormat.dateTimeParser();
-        } else if (!epochMillis) {
-            FMT = buildFormatter(dateTimeFormat);
+    private DateTimeFormatter getDateTimeFormatter(String format) {
+        if (format.isEmpty() || format.equalsIgnoreCase("ISO8601")) {
+            return ISODateTimeFormat.dateTimeParser();
         }
+        return buildFormatter(format);
+    }
 
-        List<JsonNode> dateTimesJSON = jsonParser.parse(dateTimePath);
+    private DateTime parseDateTime(String raw, String path, String format, DateTimeFormatter formatter,
+                                   boolean epochMillis, DateTimeZone zone) {
+        try {
+            return epochMillis ? new DateTime(Long.parseLong(raw), zone) : formatter.parseDateTime(raw);
+        } catch (Exception e) {
+            logger.warn("Could not parse date/time '{}' with format '{}' (path '{}'), skipping sample", raw, format, path, e);
+            return null;
+        }
+    }
+
+    private List<DateTime> convertDateTime(String dateTimePath, JSONParser jsonParser, String dateTimeFormat) {
+        boolean epochMillis = dateTimeFormat.equalsIgnoreCase("EPOCHMILLISECONDS");
+        DateTimeFormatter formatter = epochMillis ? null : getDateTimeFormatter(dateTimeFormat);
         List<DateTime> dateTimes = new ArrayList<>();
-        for (JsonNode jsonNode : dateTimesJSON) {
-            DateTime dateTime = null;
-            String raw = jsonNode.asText();
-            try {
-                if (epochMillis) {
-                    dateTime = new DateTime(Long.parseLong(raw), timeZone);
-                } else if (FMT != null) {
-                    dateTime = FMT.parseDateTime(raw);
-                }
-            } catch (Exception e) {
-                logger.warn("Could not parse date/time '{}' with format '{}' (path '{}'), skipping sample", raw, dateTimeFormat, dateTimePath, e);
-            }
-            dateTimes.add(dateTime);
+        for (JsonNode jsonNode : jsonParser.parse(dateTimePath)) {
+            dateTimes.add(parseDateTime(jsonNode.asText(), dateTimePath, dateTimeFormat, formatter, epochMillis, timeZone));
         }
         return dateTimes;
     }

@@ -80,6 +80,14 @@
       "validity": 0,
       "inherited": false,
       "jevisClass": "JSON Data Point"
+    },
+    {
+      "name": "Record Mapping",
+      "primitiveType": 0,
+      "guiposition": 0,
+      "validity": 0,
+      "inherited": false,
+      "jevisClass": "JSON Data Point"
     }
   ]
 }

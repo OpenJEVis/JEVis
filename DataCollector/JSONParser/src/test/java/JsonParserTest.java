@@ -2,6 +2,7 @@ import org.jevis.api.*;
 import org.jevis.commons.DatabaseHelper;
 import org.jevis.commons.classes.JC;
 import org.jevis.commons.driver.DataCollectorTypes;
+import org.jevis.commons.driver.Result;
 import org.jevis.jsonparser.JEVisJSONParser;
 import org.joda.time.DateTime;
 import org.joda.time.DateTimeZone;
@@ -13,12 +14,8 @@ import org.mockito.Mockito;
 import org.mockito.MockitoAnnotations;
 import org.mockito.Spy;
 
-import java.io.File;
-import java.io.FileInputStream;
-import java.io.FileNotFoundException;
-import java.io.InputStream;
-import java.util.ArrayList;
-import java.util.List;
+import java.io.*;
+import java.util.*;
 import java.util.stream.Collectors;
 
 import static org.junit.jupiter.api.Assertions.assertEquals;
@@ -105,6 +102,24 @@ public class JsonParserTest {
     mockStatic(DatabaseHelper.class);
     when(DatabaseHelper.getObjectAsString(Mockito.any(JEVisObject.class), Mockito.any(JEVisType.class))).thenReturn("test");
     }
+    private static void setting(JEVisObject object, String name, String value) throws JEVisException {
+        JEVisAttribute attribute = Mockito.mock(JEVisAttribute.class);
+        JEVisSample sample = Mockito.mock(JEVisSample.class);
+        when(object.getAttribute(name)).thenReturn(attribute);
+        when(attribute.hasSample()).thenReturn(true);
+        when(attribute.getLatestSample()).thenReturn(sample);
+        when(sample.getValueAsString()).thenReturn(value);
+    }
+
+    private static long millis(String timestamp) {
+        return DateTime.parse(timestamp).getMillis();
+    }
+
+    private static Map<Long, Double> samplesFor(List<Result> results, String target) {
+        return results.stream().filter(result -> target.equals(result.getTargetStr()))
+                .collect(Collectors.toMap(result -> result.getDate().getMillis(), result -> (Double) result.getValue()));
+    }
+
     @BeforeEach
 
     public void initMockParserObject() throws JEVisException {
@@ -122,8 +137,7 @@ public class JsonParserTest {
         List<JEVisObject> channels = new ArrayList<>();
         channels.add(jevisObejctChannel);
 
-        Mockito.when(jsonParser.getChannels(parserJEVisObject)).thenReturn(channels);
-        Mockito.when(jsonParser.getChannels(parserJEVisObject)).thenReturn(channels);
+        Mockito.doReturn(channels).when(jsonParser).getChannels(parserJEVisObject);
 
 
         Mockito.when(jevisObejctChannel.getAttribute(DataCollectorTypes.Channel.JSONChannel.STATUS_PATH)).thenReturn(a_stausPath);
@@ -154,6 +168,45 @@ public class JsonParserTest {
 
 
 
+    }
+
+    @Test
+    void filtersPressBatchesAndTakesEachValueWithItsOwnTimestamp() throws JEVisException, IOException {
+        JEVisObject quantity = jevisObejctChannel;
+        JEVisObject power = jevisObjectChannel2;
+        Mockito.doReturn(Arrays.asList(quantity, power)).when(jsonParser).getChannels(parserJEVisObject);
+        setting(parserJEVisObject, JC.Parser.JSONParser.a_recordFilter,
+                "{\"press no\":[1],\"matrice.hole diameter\":[2.2,3.2]}");
+        setting(parserJEVisObject, JC.Parser.JSONParser.a_dateTimeFormat, "ISO8601");
+        setting(quantity, DataCollectorTypes.Channel.JSONChannel.DATA_POINT_PATH, "access (kg)");
+        setting(quantity, DataCollectorTypes.Channel.JSONChannel.DATE_TIME_PATH, "end");
+        setting(quantity, DataCollectorTypes.Channel.JSONChannel.RECORD_MAPPING,
+                "{\"arrayPath\":\"target cells\",\"sumAtSameTime\":true,\"timeZone\":\"Europe/Berlin\"}");
+        setting(power, DataCollectorTypes.Channel.JSONChannel.DATA_POINT_PATH, "power consumption kwh");
+        setting(power, DataCollectorTypes.Channel.JSONChannel.DATE_TIME_PATH, "press end");
+        setting(power, DataCollectorTypes.Channel.JSONChannel.VALUE_FORMAT, "Double");
+        setting(power, DataCollectorTypes.Channel.JSONChannel.RECORD_MAPPING,
+                "{\"arrayPath\":\"power consumption\",\"filter\":{\"press\":[1]},\"parentTimestamp\":true,\"sumAtSameTime\":true,\"timeZone\":\"Europe/Berlin\"}");
+        when(power.getDataSource()).thenReturn(jeVisDataSource);
+        when(DatabaseHelper.getObjectAsString(quantity, targetIdType)).thenReturn("16871:Value");
+        when(DatabaseHelper.getObjectAsString(power, targetIdType)).thenReturn("16870:Value");
+
+        jsonParser.initialize(parserJEVisObject);
+        try (InputStream input = getClass().getResourceAsStream("/press-batches.json")) {
+            jsonParser.parse(Collections.singletonList(input), DateTimeZone.UTC);
+        }
+
+        List<Result> results = jsonParser.getResult();
+        assertEquals(5, results.size());
+        Map<Long, Double> quantities = samplesFor(results, "16871:Value");
+        assertEquals(3, quantities.size());
+        assertEquals(Double.valueOf(10), quantities.get(millis("2026-07-01T08:01:00Z")));
+        assertEquals(Double.valueOf(15), quantities.get(millis("2026-07-01T08:03:00Z")));
+        assertEquals(Double.valueOf(42), quantities.get(millis("2026-07-01T13:01:00.123Z")));
+        Map<Long, Double> powerReadings = samplesFor(results, "16870:Value");
+        assertEquals(2, powerReadings.size());
+        assertEquals(Double.valueOf(25), powerReadings.get(millis("2026-07-01T08:00:00Z")));
+        assertEquals(Double.valueOf(31), powerReadings.get(millis("2026-07-01T12:00:00Z")));
     }
 
 // TODO fix timezone problem

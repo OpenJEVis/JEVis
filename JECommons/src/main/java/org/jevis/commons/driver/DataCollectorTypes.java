@@ -321,6 +321,7 @@ public interface DataCollectorTypes {
             String STAUS_VALUE_OK = "Status Value OK";
             String DATE_TIME_PATH = "Date Time Path";
             String DATE_TIME_FORMAT = "Date Time Format";
+            String RECORD_MAPPING = "Record Mapping";
         }
 
         interface MSCONSChannel extends Channel {

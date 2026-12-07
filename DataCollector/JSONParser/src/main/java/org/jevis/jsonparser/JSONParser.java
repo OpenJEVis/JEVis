@@ -26,6 +26,10 @@ public class JSONParser {
         rootObject = getJSONObject(inputStream);
     }
 
+    Optional<JsonNode> getRootObject() {
+        return rootObject;
+    }
+
     private Optional<JsonNode> getJSONObject(InputStream inputStream) {
         try {
             ObjectMapper objectMapper = new ObjectMapper();
