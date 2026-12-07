@@ -55,6 +55,13 @@ public interface Parser {
      */
     List<Result> getResult();
 
+    /**
+     * Whether the last parse successfully read the response and found no matching records.
+     */
+    default boolean isEmptyReadoutConfirmed() {
+        return false;
+    }
+
     ParserReport getReport();
 
 //    public void resetResult(); oder neuen parser?

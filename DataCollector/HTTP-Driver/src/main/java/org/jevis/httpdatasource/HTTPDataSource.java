@@ -60,6 +60,7 @@ public class HTTPDataSource {
     private Boolean trustAllCertificates = false;
     private DateTime lastReadout;
     private DateTime endDateTime;
+    private DateTime completedHistoricalWindowEnd;
     private StatusLine statusLine;
     private AUTH_SCHEME authScheme;
     private Long id;
@@ -123,6 +124,12 @@ public class HTTPDataSource {
     public DateTime getEndDateTime() {
         return endDateTime;
     }
+
+    private static boolean replacesReadoutStart(String template, String request) {
+        return template.contains("{LAST_TS}") && !request.contains("{LAST_TS}")
+                || template.contains("${DF:") && !request.contains("${DF:");
+    }
+
 
     private static boolean replacesReadoutEnd(String template, String request) {
         return template.contains("{CURRENT_TS}") && !request.contains("{CURRENT_TS}")
@@ -346,6 +353,10 @@ public class HTTPDataSource {
         return start.plus(seconds * 1000).withZone(end.getZone());
     }
 
+    DateTime getCompletedHistoricalWindowEnd() {
+        return completedHistoricalWindowEnd;
+    }
+
     /**
      * @param channel
      * @return
@@ -357,13 +368,15 @@ public class HTTPDataSource {
         List<InputStream> answer = new ArrayList<>();
 
         this.statusLine = null;
+        this.completedHistoricalWindowEnd = null;
 
         CloseableHttpClient client = getOrBuildHttpClient(channelID);
 
         String pathTemplate = channel.getPath();
         lastReadout = channel.getLastReadout();
 
-        endDateTime = getCurrentTime(channel);
+        DateTime now = DateTime.now().withZone(getDateTimeZone());
+        endDateTime = getCurrentTime(channel, now);
 
         String path = pathTemplate.startsWith("/") ? pathTemplate.substring(1) : pathTemplate;
 
@@ -400,6 +413,8 @@ public class HTTPDataSource {
         HttpGetWithBody get = new HttpGetWithBody(getRequest);
         get.setConfig(requestConfig);
         boolean sendsReadoutEnd = replacesReadoutEnd(pathTemplate, contentURL);
+        boolean sendsWindowStart = !pathFollower.isActive() && replacesReadoutStart(pathTemplate, contentURL);
+        boolean sendsWindowEnd = !pathFollower.isActive() && sendsReadoutEnd;
         if (authScheme.equals(AUTH_SCHEME.BEARER)) {
             if (bearerToken == null || bearerToken.isEmpty()) {
                 logger.error("[{}] BEARER auth: no token available — sending request without Authorization header (will likely fail with 401)", channelID);
@@ -411,10 +426,14 @@ public class HTTPDataSource {
             if (channel.getGetRequestBody() != null) {
                 String requestBody = parameterHelper.fillVariables(channel.getGetRequestBody(), channel.getChannelObject());
                 get.setEntity(new StringEntity(requestBody, StandardCharsets.UTF_8));
-                sendsReadoutEnd |= replacesReadoutEnd(channel.getGetRequestBody(), requestBody);
+                boolean sendsBodyEnd = replacesReadoutEnd(channel.getGetRequestBody(), requestBody);
+                sendsReadoutEnd |= sendsBodyEnd;
+                sendsWindowEnd |= sendsBodyEnd;
+                sendsWindowStart |= replacesReadoutStart(channel.getGetRequestBody(), requestBody);
             }
         }
-        if (channel.getMaxReadoutSeconds() != null && channel.getMaxReadoutSeconds() > 0 && !sendsReadoutEnd) {
+        boolean maxReadoutEnabled = channel.getMaxReadoutSeconds() != null && channel.getMaxReadoutSeconds() > 0;
+        if (maxReadoutEnabled && !sendsReadoutEnd) {
             logger.warn("[{}] Max Readout is set, but the HTTP request does not use a readout end parameter", channelID);
         }
 
@@ -440,13 +459,17 @@ public class HTTPDataSource {
             EntityUtils.consume(oEntity);
             InputStream stream = new ByteArrayInputStream(oXmlString.getBytes(StandardCharsets.UTF_8));
             answer.add(stream);
+            if (statusLine.getStatusCode() == HttpStatus.SC_OK && maxReadoutEnabled
+                    && sendsWindowStart && sendsWindowEnd && lastReadout != null
+                    && endDateTime.isAfter(lastReadout) && endDateTime.isBefore(now)) {
+                completedHistoricalWindowEnd = endDateTime;
+            }
         }
 
         return answer;
     }
 
-    private DateTime getCurrentTime(Channel channel) {
-        DateTime now = DateTime.now(getDateTimeZone());
+    private DateTime getCurrentTime(Channel channel, DateTime now) {
         DateTime start = channel.getLastReadout();
         if (start == null) {
             return now;

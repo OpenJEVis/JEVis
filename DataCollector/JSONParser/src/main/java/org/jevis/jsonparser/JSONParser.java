@@ -1,5 +1,6 @@
 package org.jevis.jsonparser;
 
+import com.fasterxml.jackson.databind.DeserializationFeature;
 import com.fasterxml.jackson.databind.JsonNode;
 import com.fasterxml.jackson.databind.ObjectMapper;
 import org.apache.logging.log4j.LogManager;
@@ -18,21 +19,26 @@ public class JSONParser {
     private Optional<JsonNode> rootObject;
 
     public JSONParser(InputStream inputStream) {
-        rootObject = getJSONObject(inputStream);
+        this(inputStream, false);
+    }
+
+    JSONParser(InputStream inputStream, boolean requireSingleDocument) {
+        rootObject = getJSONObject(inputStream, requireSingleDocument);
 
     }
 
     public void setInputStream(InputStream inputStream) {
-        rootObject = getJSONObject(inputStream);
+        rootObject = getJSONObject(inputStream, false);
     }
 
     Optional<JsonNode> getRootObject() {
         return rootObject;
     }
 
-    private Optional<JsonNode> getJSONObject(InputStream inputStream) {
+    private Optional<JsonNode> getJSONObject(InputStream inputStream, boolean requireSingleDocument) {
         try {
             ObjectMapper objectMapper = new ObjectMapper();
+            objectMapper.configure(DeserializationFeature.FAIL_ON_TRAILING_TOKENS, requireSingleDocument);
             return Optional.of(objectMapper.readTree(inputStream));
         } catch (Exception e) {
             logger.error(e);

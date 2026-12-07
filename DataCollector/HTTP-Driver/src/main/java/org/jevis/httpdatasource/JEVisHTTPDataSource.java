@@ -10,10 +10,7 @@ import org.apache.http.StatusLine;
 import org.apache.http.client.ClientProtocolException;
 import org.apache.logging.log4j.LogManager;
 import org.apache.logging.log4j.Logger;
-import org.jevis.api.JEVisAttribute;
-import org.jevis.api.JEVisClass;
-import org.jevis.api.JEVisObject;
-import org.jevis.api.JEVisType;
+import org.jevis.api.*;
 import org.jevis.commons.DatabaseHelper;
 import org.jevis.commons.driver.*;
 import org.jevis.commons.utils.CommonMethods;
@@ -49,82 +46,19 @@ public class JEVisHTTPDataSource implements DataSource {
         }
     }
 
-    private void runChannel(JEVisObject channel) {
-        try {
-            JEVisClass parserJevisClass = channel.getDataSource().getJEVisClass(DataCollectorTypes.Parser.NAME);
-            JEVisObject parserObject = channel.getChildren(parserJevisClass, true).get(0);
-
-            Parser parser = ParserFactory.getParser(parserObject);
-            parser.initialize(parserObject);
-
-            List<Result> results = new ArrayList<>();
-
-
-            try {
-                List<InputStream> input = this.sendSampleRequest(channel);
-                logger.info("Start Channel: {}:{} TS: {} enddate: {},",channel.getID(),channel.getName(),_httpdatasource.getLastReadout(),_httpdatasource.getEndDateTime());
-
-/*
-                if (_httpdatasource.getEndDateTime().isAfterNow() || _httpdatasource.getLastReadout().isAfterNow()) {
-                    logger.error("Start or End Date in Future Stop from trying to fetching Data from API");
-                    return;
-                }
-
-                if (_httpdatasource.getLastReadout().plusMinutes(20).isAfter(_httpdatasource.getEndDateTime())) {
-                    logger.error("Start Date is Less than 20 Minutes Before End Date Stop from trying to fetch Data from API");
-                    return;
-                }
-                 */
-
-
-                StatusLine status = this._httpdatasource.getStatusLine();
-                if (status == null) {
-                    logger.error("No HTTP response for channel {}:{} — request failed (see prior error). Skipping.",
-                            channel.getID(), channel.getName());
-                    return;
-                }
-                int statusCode = status.getStatusCode();
-                logger.debug("Response Code; {}", statusCode);
-                if (statusCode < 200 || statusCode >= 300) {
-                    logger.error("API Returned Error Code :{}", statusCode);
-                    return;
-                }
-
-                if (!input.isEmpty()) {
-                    parser.parse(input, _httpdatasource.getDateTimeZone());
-                    results.addAll(parser.getResult());
-                }
-
-                if (!results.isEmpty()) {
-                    JEVisImporterAdapter.importResultsWithLastReadoutOffset(results, _importer, channel, 0);
-                    for (InputStream inputStream : input) {
-                        try {
-                            inputStream.close();
-                        } catch (Exception ex) {
-                            logger.warn("could not close input stream: {}", ex.getMessage());
-                        }
-                    }
-                } else {
-                    logger.info("No results for channel {}:{} - Last Readout unchanged", channel.getID(), channel.getName());
-                }
-            } catch (MalformedURLException ex) {
-                logger.error("MalformedURLException. For channel {}:{}. {}", channel.getID(), channel.getName(), ex.getMessage());
-                logger.debug("MalformedURLException. For channel {}:{}", channel.getID(), channel.getName(), ex);
-            } catch (ClientProtocolException ex) {
-                logger.error("Exception. For channel {}:{}. {}", channel.getID(), channel.getName(), ex.getMessage());
-                logger.debug("Exception. For channel {}:{}", channel.getID(), channel.getName(), ex);
-            } catch (IOException ex) {
-                logger.error("IO Exception. For channel {}:{}. {}", channel.getID(), channel.getName(), ex.getMessage());
-                logger.debug("IO Exception. For channel {}:{}.", channel.getID(), channel.getName(), ex);
-            } catch (ParseException ex) {
-                logger.error("Parse Exception. For channel {}:{}. {}", channel.getID(), channel.getName(), ex.getMessage());
-                logger.debug("Parse Exception. For channel {}:{}", channel.getID(), channel.getName(), ex);
-            } catch (Exception ex) {
-                logger.error("Exception. For channel {}:{}", channel.getID(), channel.getName(), ex);
-            }
-        } catch (Throwable ex) {
-            logger.error(ex);
+    static boolean advanceEmptyReadout(JEVisObject channel, DateTime windowEnd) throws JEVisException {
+        if (windowEnd == null) {
+            return false;
         }
+        JEVisType lastReadoutType = channel.getJEVisClass().getType(HTTPChannelTypes.LAST_READOUT);
+        DateTime storedReadout = DatabaseHelper.getObjectAsDate(channel, lastReadoutType);
+        if (!windowEnd.isAfter(storedReadout)) {
+            return false;
+        }
+        logger.info("No matching records for channel {}:{} - advancing Last Readout to {}",
+                channel.getID(), channel.getName(), windowEnd);
+        JEVisImporterAdapter.setLastReadout(channel, windowEnd);
+        return true;
     }
 
     private void initializeAttributes(JEVisObject httpObject) {
@@ -220,6 +154,85 @@ public class JEVisHTTPDataSource implements DataSource {
 
         } catch (Exception ex) {
             logger.error("Error initializing HTTP data source attributes", ex);
+        }
+    }
+
+    private void runChannel(JEVisObject channel) {
+        try {
+            JEVisClass parserJevisClass = channel.getDataSource().getJEVisClass(DataCollectorTypes.Parser.NAME);
+            JEVisObject parserObject = channel.getChildren(parserJevisClass, true).get(0);
+
+            Parser parser = ParserFactory.getParser(parserObject);
+            parser.initialize(parserObject);
+
+            List<Result> results = new ArrayList<>();
+
+
+            try {
+                List<InputStream> input = this.sendSampleRequest(channel);
+                logger.info("Start Channel: {}:{} TS: {} enddate: {},",channel.getID(),channel.getName(),_httpdatasource.getLastReadout(),_httpdatasource.getEndDateTime());
+
+/*
+                if (_httpdatasource.getEndDateTime().isAfterNow() || _httpdatasource.getLastReadout().isAfterNow()) {
+                    logger.error("Start or End Date in Future Stop from trying to fetching Data from API");
+                    return;
+                }
+
+                if (_httpdatasource.getLastReadout().plusMinutes(20).isAfter(_httpdatasource.getEndDateTime())) {
+                    logger.error("Start Date is Less than 20 Minutes Before End Date Stop from trying to fetch Data from API");
+                    return;
+                }
+                 */
+
+
+                StatusLine status = this._httpdatasource.getStatusLine();
+                if (status == null) {
+                    logger.error("No HTTP response for channel {}:{} — request failed (see prior error). Skipping.",
+                            channel.getID(), channel.getName());
+                    return;
+                }
+                int statusCode = status.getStatusCode();
+                logger.debug("Response Code; {}", statusCode);
+                if (statusCode < 200 || statusCode >= 300) {
+                    logger.error("API Returned Error Code :{}", statusCode);
+                    return;
+                }
+
+                if (!input.isEmpty()) {
+                    parser.parse(input, _httpdatasource.getDateTimeZone());
+                    results.addAll(parser.getResult());
+                }
+
+                if (!results.isEmpty()) {
+                    JEVisImporterAdapter.importResultsWithLastReadoutOffset(results, _importer, channel, 0);
+                    for (InputStream inputStream : input) {
+                        try {
+                            inputStream.close();
+                        } catch (Exception ex) {
+                            logger.warn("could not close input stream: {}", ex.getMessage());
+                        }
+                    }
+                } else if (!parser.isEmptyReadoutConfirmed()
+                        || !advanceEmptyReadout(channel, _httpdatasource.getCompletedHistoricalWindowEnd())) {
+                    logger.info("No results for channel {}:{} - Last Readout unchanged", channel.getID(), channel.getName());
+                }
+            } catch (MalformedURLException ex) {
+                logger.error("MalformedURLException. For channel {}:{}. {}", channel.getID(), channel.getName(), ex.getMessage());
+                logger.debug("MalformedURLException. For channel {}:{}", channel.getID(), channel.getName(), ex);
+            } catch (ClientProtocolException ex) {
+                logger.error("Exception. For channel {}:{}. {}", channel.getID(), channel.getName(), ex.getMessage());
+                logger.debug("Exception. For channel {}:{}", channel.getID(), channel.getName(), ex);
+            } catch (IOException ex) {
+                logger.error("IO Exception. For channel {}:{}. {}", channel.getID(), channel.getName(), ex.getMessage());
+                logger.debug("IO Exception. For channel {}:{}.", channel.getID(), channel.getName(), ex);
+            } catch (ParseException ex) {
+                logger.error("Parse Exception. For channel {}:{}. {}", channel.getID(), channel.getName(), ex.getMessage());
+                logger.debug("Parse Exception. For channel {}:{}", channel.getID(), channel.getName(), ex);
+            } catch (Exception ex) {
+                logger.error("Exception. For channel {}:{}", channel.getID(), channel.getName(), ex);
+            }
+        } catch (Throwable ex) {
+            logger.error(ex);
         }
     }
 

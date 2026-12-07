@@ -19,8 +19,7 @@ import java.nio.charset.StandardCharsets;
 import java.util.*;
 import java.util.stream.Collectors;
 
-import static org.junit.jupiter.api.Assertions.assertEquals;
-import static org.junit.jupiter.api.Assertions.assertTrue;
+import static org.junit.jupiter.api.Assertions.*;
 import static org.mockito.Mockito.mockStatic;
 import static org.mockito.Mockito.when;
 
@@ -128,6 +127,28 @@ public class JsonParserTest {
 
         assertEquals(Collections.singletonMap(millis("2020-07-01T10:00:00Z"), 10.0),
                 samplesFor(jsonParser.getResult(), "1001:Value"));
+    }
+
+    @Test
+    void confirmsOnlySuccessfullyParsedWindowsWithNoMatchingRecords() throws JEVisException {
+        setting(parserJEVisObject, JC.Parser.JSONParser.a_recordFilter, "{\"press no\":[1]}");
+        jsonParser.initialize(parserJEVisObject);
+
+        parseReadout("[{\"press no\":2}]");
+        assertTrue(jsonParser.isEmptyReadoutConfirmed());
+        parseReadout("[]");
+        assertTrue(jsonParser.isEmptyReadoutConfirmed());
+        parseReadout("[] {}");
+        assertFalse(jsonParser.isEmptyReadoutConfirmed());
+        parseReadout("[{\"error\":\"test\"}]");
+        assertFalse(jsonParser.isEmptyReadoutConfirmed());
+        parseReadout("{\"error\":\"test\"}");
+        assertFalse(jsonParser.isEmptyReadoutConfirmed());
+    }
+
+    private void parseReadout(String input) {
+        jsonParser.parse(Collections.singletonList(new ByteArrayInputStream(input.getBytes(StandardCharsets.UTF_8))),
+                DateTimeZone.UTC);
     }
 
     private static void setting(JEVisObject object, String name, String value) throws JEVisException {

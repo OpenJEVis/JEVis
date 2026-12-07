@@ -30,6 +30,7 @@ public class JEVisJSONParser implements Parser {
     JEVisObject parserObject;
     List<Result> results = new ArrayList<>();
     private DateTimeZone timeZone;
+    private boolean emptyReadoutConfirmed;
 
     private static String getStatusOkCondition(JEVisObject jsonChannel, String stausValueOk) throws JEVisException {
         String statusOK = null;
@@ -114,6 +115,7 @@ public class JEVisJSONParser implements Parser {
 
     @Override
     public void parse(List<InputStream> input, DateTimeZone timezone) {
+        emptyReadoutConfirmed = false;
         try {
             this.timeZone = timezone;
             String recordFilter = getSetting(parserObject, JC.Parser.JSONParser.a_recordFilter, "");
@@ -172,17 +174,29 @@ public class JEVisJSONParser implements Parser {
 
     private void parseFilteredRecords(List<InputStream> input, Map<String, List<JsonNode>> filter) {
         List<JsonNode> records = new ArrayList<>();
+        List<String> rootFields = filter.keySet().stream()
+                .map(path -> path.split("\\.", 2)[0])
+                .distinct()
+                .collect(Collectors.toList());
+        boolean validResponse = !input.isEmpty();
         for (InputStream stream : input) {
-            JsonNode root = new JSONParser(stream).getRootObject().orElse(null);
+            JsonNode root = new JSONParser(stream, true).getRootObject().orElse(null);
             if (root == null || !root.isArray()) {
                 logger.warn("Record Filter expects a JSON array at the root");
+                validResponse = false;
                 continue;
             }
-            root.forEach(record -> {
-                if (record.isObject() && JSONRecordMapping.matches(record, filter)) {
+            for (JsonNode record : root) {
+                if (!record.isObject() || rootFields.stream().noneMatch(field -> !JSONRecordMapping.field(record, field).isMissingNode())) {
+                    validResponse = false;
+                } else if (JSONRecordMapping.matches(record, filter)) {
                     records.add(record);
                 }
-            });
+            }
+        }
+        if (records.isEmpty()) {
+            emptyReadoutConfirmed = validResponse && !jsonChannels.isEmpty();
+            return;
         }
 
         for (JEVisObject channel : jsonChannels) {
@@ -391,6 +405,11 @@ public class JEVisJSONParser implements Parser {
     @Override
     public List<Result> getResult() {
         return results;
+    }
+
+    @Override
+    public boolean isEmptyReadoutConfirmed() {
+        return emptyReadoutConfirmed;
     }
 
     @Override
