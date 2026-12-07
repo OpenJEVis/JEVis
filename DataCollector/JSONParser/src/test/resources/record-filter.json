@@ -1,0 +1,126 @@
+[
+  {
+    "press no": 1,
+    "matrice": {
+      "hole diameter": 2.200
+    },
+    "press end": "2020-07-01T10:00:00",
+    "target cells": [
+      {
+        "access (kg)": 10,
+        "end": "2020-07-01T10:01:00"
+      },
+      {
+        "access (kg)": 11
+      },
+      {
+        "end": "2020-07-01T10:02:00"
+      },
+      {
+        "access (kg)": 12,
+        "end": "2020-07-01T10:03:00"
+      },
+      {
+        "access (kg)": 3,
+        "end": "2020-07-01T08:03:00Z"
+      }
+    ],
+    "power consumption": [
+      {
+        "press": 2,
+        "power consumption kWh": 900
+      },
+      {
+        "press": 1,
+        "power consumption kWh": 21
+      },
+      {
+        "press": 1,
+        "power consumption kwh": 4
+      }
+    ]
+  },
+  {
+    "press no": 1,
+    "matrice": {
+      "hole diameter": 4.7
+    },
+    "press end": "2020-07-01T11:00:00",
+    "target cells": [
+      {
+        "access (kg)": 999,
+        "end": "2020-07-01T11:01:00"
+      }
+    ],
+    "power consumption": [
+      {
+        "press": 1,
+        "power consumption kwh": 999
+      }
+    ]
+  },
+  {
+    "press no": 2,
+    "matrice": {
+      "hole diameter": 2.2
+    },
+    "press end": "2020-07-01T12:00:00",
+    "target cells": [
+      {
+        "access (kg)": 999,
+        "end": "2020-07-01T12:01:00"
+      }
+    ],
+    "power consumption": [
+      {
+        "press": 1,
+        "power consumption kwh": 999
+      }
+    ]
+  },
+  {
+    "press no": 1,
+    "matrice": null,
+    "press end": "2020-07-01T13:00:00",
+    "target cells": [
+      {
+        "access (kg)": 999,
+        "end": "2020-07-01T13:01:00"
+      }
+    ],
+    "power consumption": [
+      {
+        "press": 1,
+        "power consumption kwh": 999
+      }
+    ]
+  },
+  {
+    "press no": 1,
+    "matrice": {
+      "hole diameter": "3.200"
+    },
+    "press end": "2020-07-01T14:00:00",
+    "target cells": [],
+    "power consumption": [
+      {
+        "press": 1,
+        "power consumption kwh": 31
+      }
+    ]
+  },
+  {
+    "press no": 1,
+    "matrice": {
+      "hole diameter": 3.2
+    },
+    "press end": "2020-07-01T15:00:00",
+    "target cells": [
+      {
+        "access (kg)": 42,
+        "end": "2020-07-01T15:01:00.123"
+      }
+    ],
+    "power consumption": []
+  }
+]

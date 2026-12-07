@@ -171,7 +171,7 @@ public class JsonParserTest {
     }
 
     @Test
-    void filtersPressBatchesAndTakesEachValueWithItsOwnTimestamp() throws JEVisException, IOException {
+    void filtersRecordsAndKeepsValuesWithTheirTimestamps() throws JEVisException, IOException {
         JEVisObject quantity = jevisObejctChannel;
         JEVisObject power = jevisObjectChannel2;
         Mockito.doReturn(Arrays.asList(quantity, power)).when(jsonParser).getChannels(parserJEVisObject);
@@ -188,25 +188,25 @@ public class JsonParserTest {
         setting(power, DataCollectorTypes.Channel.JSONChannel.RECORD_MAPPING,
                 "{\"arrayPath\":\"power consumption\",\"filter\":{\"press\":[1]},\"parentTimestamp\":true,\"sumAtSameTime\":true,\"timeZone\":\"Europe/Berlin\"}");
         when(power.getDataSource()).thenReturn(jeVisDataSource);
-        when(DatabaseHelper.getObjectAsString(quantity, targetIdType)).thenReturn("16871:Value");
-        when(DatabaseHelper.getObjectAsString(power, targetIdType)).thenReturn("16870:Value");
+        when(DatabaseHelper.getObjectAsString(quantity, targetIdType)).thenReturn("1001:Value");
+        when(DatabaseHelper.getObjectAsString(power, targetIdType)).thenReturn("1002:Value");
 
         jsonParser.initialize(parserJEVisObject);
-        try (InputStream input = getClass().getResourceAsStream("/press-batches.json")) {
+        try (InputStream input = getClass().getResourceAsStream("/record-filter.json")) {
             jsonParser.parse(Collections.singletonList(input), DateTimeZone.UTC);
         }
 
         List<Result> results = jsonParser.getResult();
         assertEquals(5, results.size());
-        Map<Long, Double> quantities = samplesFor(results, "16871:Value");
+        Map<Long, Double> quantities = samplesFor(results, "1001:Value");
         assertEquals(3, quantities.size());
-        assertEquals(Double.valueOf(10), quantities.get(millis("2026-07-01T08:01:00Z")));
-        assertEquals(Double.valueOf(15), quantities.get(millis("2026-07-01T08:03:00Z")));
-        assertEquals(Double.valueOf(42), quantities.get(millis("2026-07-01T13:01:00.123Z")));
-        Map<Long, Double> powerReadings = samplesFor(results, "16870:Value");
+        assertEquals(Double.valueOf(10), quantities.get(millis("2020-07-01T08:01:00Z")));
+        assertEquals(Double.valueOf(15), quantities.get(millis("2020-07-01T08:03:00Z")));
+        assertEquals(Double.valueOf(42), quantities.get(millis("2020-07-01T13:01:00.123Z")));
+        Map<Long, Double> powerReadings = samplesFor(results, "1002:Value");
         assertEquals(2, powerReadings.size());
-        assertEquals(Double.valueOf(25), powerReadings.get(millis("2026-07-01T08:00:00Z")));
-        assertEquals(Double.valueOf(31), powerReadings.get(millis("2026-07-01T12:00:00Z")));
+        assertEquals(Double.valueOf(25), powerReadings.get(millis("2020-07-01T08:00:00Z")));
+        assertEquals(Double.valueOf(31), powerReadings.get(millis("2020-07-01T12:00:00Z")));
     }
 
 // TODO fix timezone problem
