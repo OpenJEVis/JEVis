@@ -59,18 +59,63 @@ final class JSONRecordMapping {
     private static Map<String, List<JsonNode>> validateFilter(Map<String, List<JsonNode>> filter) {
         filter.forEach((path, values) -> {
             if (path.trim().isEmpty() || values == null || values.isEmpty()
-                    || values.stream().anyMatch(value -> value == null || value.isNull() || !value.isValueNode())) {
+                    || values.stream().anyMatch(value -> !validCriterion(value))) {
                 throw new IllegalArgumentException("Invalid allowed values for record filter field " + path);
             }
         });
         return filter;
     }
 
+    private static boolean validCriterion(JsonNode expected) {
+        if (expected == null || expected.isNull()) {
+            return false;
+        }
+        if (!expected.isObject()) {
+            return expected.isValueNode();
+        }
+        Iterator<Map.Entry<String, JsonNode>> fields = expected.fields();
+        if (!fields.hasNext()) {
+            return false;
+        }
+        while (fields.hasNext()) {
+            Map.Entry<String, JsonNode> field = fields.next();
+            if (field.getKey().trim().isEmpty() || field.getValue().isNull() || !field.getValue().isValueNode()) {
+                return false;
+            }
+        }
+        return true;
+    }
+
     static boolean matches(JsonNode record, Map<String, List<JsonNode>> filter) {
         return filter.entrySet().stream().allMatch(entry -> {
             JsonNode actual = field(record, entry.getKey());
-            return entry.getValue().stream().anyMatch(expected -> equalValue(actual, expected));
+            return entry.getValue().stream().anyMatch(expected -> matchesCriterion(actual, expected));
         });
+    }
+
+    private static boolean matchesCriterion(JsonNode actual, JsonNode expected) {
+        if (!expected.isObject()) {
+            return equalValue(actual, expected);
+        }
+        if (!actual.isArray()) {
+            return false;
+        }
+        // All fields of an object criterion must match the same array element.
+        for (JsonNode element : actual) {
+            Iterator<Map.Entry<String, JsonNode>> fields = expected.fields();
+            boolean matches = true;
+            while (fields.hasNext()) {
+                Map.Entry<String, JsonNode> field = fields.next();
+                if (!equalValue(field(element, field.getKey()), field.getValue())) {
+                    matches = false;
+                    break;
+                }
+            }
+            if (matches) {
+                return true;
+            }
+        }
+        return false;
     }
 
     private static boolean equalValue(JsonNode actual, JsonNode expected) {

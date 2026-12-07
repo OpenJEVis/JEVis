@@ -15,6 +15,7 @@ import org.mockito.MockitoAnnotations;
 import org.mockito.Spy;
 
 import java.io.*;
+import java.nio.charset.StandardCharsets;
 import java.util.*;
 import java.util.stream.Collectors;
 
@@ -102,6 +103,33 @@ public class JsonParserTest {
     mockStatic(DatabaseHelper.class);
     when(DatabaseHelper.getObjectAsString(Mockito.any(JEVisObject.class), Mockito.any(JEVisType.class))).thenReturn("test");
     }
+
+    @Test
+    void matchesRecipeDiameterOnlyForTheConfiguredPress() throws JEVisException {
+        setting(parserJEVisObject, JC.Parser.JSONParser.a_recordFilter,
+                "{\"press no\":[2],\"recipe.pressing parameters\":[{\"pressing no\":2,\"hole diameter\":3.2}]}");
+        setting(parserJEVisObject, JC.Parser.JSONParser.a_dateTimeFormat, "ISO8601");
+        setting(jevisObejctChannel, DataCollectorTypes.Channel.JSONChannel.DATA_POINT_PATH, "value");
+        setting(jevisObejctChannel, DataCollectorTypes.Channel.JSONChannel.DATE_TIME_PATH, "end");
+        when(DatabaseHelper.getObjectAsString(jevisObejctChannel, targetIdType)).thenReturn("1001:Value");
+        String input = "["
+                + "{\"press no\":\"2\",\"matrice\":null,\"end\":\"2020-07-01T10:00:00Z\",\"value\":10,"
+                + "\"recipe\":{\"pressing parameters\":[{\"pressing no\":1,\"hole diameter\":2.2},"
+                + "{\"pressing no\":2,\"hole diameter\":3.200}]}},"
+                + "{\"press no\":2,\"end\":\"2020-07-01T11:00:00Z\",\"value\":20,"
+                + "\"recipe\":{\"pressing parameters\":[{\"pressing no\":1,\"hole diameter\":3.2},"
+                + "{\"pressing no\":2,\"hole diameter\":2.2}]}},"
+                + "{\"press no\":1,\"end\":\"2020-07-01T12:00:00Z\",\"value\":30,"
+                + "\"recipe\":{\"pressing parameters\":[{\"pressing no\":2,\"hole diameter\":3.2}]}}]";
+
+        jsonParser.initialize(parserJEVisObject);
+        jsonParser.parse(Collections.singletonList(new ByteArrayInputStream(input.getBytes(StandardCharsets.UTF_8))),
+                DateTimeZone.UTC);
+
+        assertEquals(Collections.singletonMap(millis("2020-07-01T10:00:00Z"), 10.0),
+                samplesFor(jsonParser.getResult(), "1001:Value"));
+    }
+
     private static void setting(JEVisObject object, String name, String value) throws JEVisException {
         JEVisAttribute attribute = Mockito.mock(JEVisAttribute.class);
         JEVisSample sample = Mockito.mock(JEVisSample.class);
