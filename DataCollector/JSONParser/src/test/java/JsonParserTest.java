@@ -147,6 +147,63 @@ public class JsonParserTest {
         assertFalse(jsonParser.isReadoutWindowConfirmed());
     }
 
+    @Test
+    void excludesNumericDiametersForTheMatchingRecipeEntry() throws JEVisException {
+        parseDiameterRecords("{\"notIn\":[2.2,3.2]}",
+                "{\"pressing no\":1,\"hole diameter\":2.200},{\"pressing no\":2,\"hole diameter\":4.0}",
+                "{\"pressing no\":1,\"hole diameter\":\"3.200\"}",
+                "{\"pressing no\":1,\"hole diameter\":4.0}",
+                "{\"pressing no\":1,\"hole diameter\":\"4.20\"}",
+                "{\"pressing no\":1,\"hole diameter\":null}",
+                "{\"pressing no\":1}",
+                "{\"pressing no\":1,\"hole diameter\":\"unknown\"}",
+                "{\"pressing no\":2,\"hole diameter\":4.0}");
+
+        assertEquals(Arrays.asList(3.0, 4.0), matchingMeasurements());
+    }
+
+    @Test
+    void combinesMembershipAndRangeConditions() throws JEVisException {
+        parseDiameterRecords("{\"in\":[2.5,3.0,4.0,5.0],\"gt\":2.5,\"lte\":4.0}",
+                "{\"pressing no\":1,\"hole diameter\":2.5}",
+                "{\"pressing no\":1,\"hole diameter\":3.0}",
+                "{\"pressing no\":1,\"hole diameter\":3.5}",
+                "{\"pressing no\":1,\"hole diameter\":4.0}",
+                "{\"pressing no\":1,\"hole diameter\":5.0}");
+
+        assertEquals(Arrays.asList(2.0, 4.0), matchingMeasurements());
+    }
+
+    @Test
+    void includesTheLowerBoundaryAndExcludesTheUpperBoundary() throws JEVisException {
+        parseDiameterRecords("{\"gte\":2.5,\"lt\":4.0}",
+                "{\"pressing no\":1,\"hole diameter\":2.0}",
+                "{\"pressing no\":1,\"hole diameter\":2.5}",
+                "{\"pressing no\":1,\"hole diameter\":4.0}");
+
+        assertEquals(Collections.singletonList(2.0), matchingMeasurements());
+    }
+
+    private void parseDiameterRecords(String conditions, String... recipeEntries) throws JEVisException {
+        setting(parserJEVisObject, JC.Parser.JSONParser.a_recordFilter,
+                "{\"press no\":[1],\"recipe.pressing parameters\":[{\"pressing no\":1,\"hole diameter\":" + conditions + "}]}");
+        setting(parserJEVisObject, JC.Parser.JSONParser.a_dateTimeFormat, "ISO8601");
+        setting(jevisObejctChannel, DataCollectorTypes.Channel.JSONChannel.DATA_POINT_PATH, "value");
+        setting(jevisObejctChannel, DataCollectorTypes.Channel.JSONChannel.DATE_TIME_PATH, "end");
+        when(DatabaseHelper.getObjectAsString(jevisObejctChannel, targetIdType)).thenReturn("1001:Value");
+        List<String> records = new ArrayList<>();
+        for (int i = 0; i < recipeEntries.length; i++) {
+            records.add("{\"press no\":1,\"end\":\"2020-07-01T10:00:0" + i + "Z\",\"value\":" + (i + 1)
+                    + ",\"recipe\":{\"pressing parameters\":[" + recipeEntries[i] + "]}}");
+        }
+        jsonParser.initialize(parserJEVisObject);
+        parseReadout("[" + String.join(",", records) + "]");
+    }
+
+    private List<Double> matchingMeasurements() {
+        return jsonParser.getResult().stream().map(result -> (Double) result.getValue()).sorted().collect(Collectors.toList());
+    }
+
     private void parseReadout(String input) {
         jsonParser.parse(Collections.singletonList(new ByteArrayInputStream(input.getBytes(StandardCharsets.UTF_8))),
                 DateTimeZone.UTC);

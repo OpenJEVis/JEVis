@@ -79,11 +79,51 @@ final class JSONRecordMapping {
         }
         while (fields.hasNext()) {
             Map.Entry<String, JsonNode> field = fields.next();
-            if (field.getKey().trim().isEmpty() || field.getValue().isNull() || !field.getValue().isValueNode()) {
+            if (field.getKey().trim().isEmpty() || !validFieldCriterion(field.getValue())) {
                 return false;
             }
         }
         return true;
+    }
+
+    private static boolean validFieldCriterion(JsonNode expected) {
+        if (!expected.isObject()) {
+            return !expected.isNull() && expected.isValueNode();
+        }
+        Iterator<Map.Entry<String, JsonNode>> operators = expected.fields();
+        if (!operators.hasNext()) {
+            return false;
+        }
+        while (operators.hasNext()) {
+            Map.Entry<String, JsonNode> operator = operators.next();
+            if (!validNumericOperator(operator.getKey(), operator.getValue())) {
+                return false;
+            }
+        }
+        return true;
+    }
+
+    private static boolean validNumericOperator(String operator, JsonNode operand) {
+        switch (operator) {
+            case "in":
+            case "notIn":
+                if (!operand.isArray() || operand.size() == 0) {
+                    return false;
+                }
+                for (JsonNode value : operand) {
+                    if (!value.isNumber()) {
+                        return false;
+                    }
+                }
+                return true;
+            case "gt":
+            case "gte":
+            case "lt":
+            case "lte":
+                return operand.isNumber();
+            default:
+                return false;
+        }
     }
 
     static boolean matches(JsonNode record, Map<String, List<JsonNode>> filter) {
@@ -106,7 +146,7 @@ final class JSONRecordMapping {
             boolean matches = true;
             while (fields.hasNext()) {
                 Map.Entry<String, JsonNode> field = fields.next();
-                if (!equalValue(field(element, field.getKey()), field.getValue())) {
+                if (!matchesFieldCriterion(field(element, field.getKey()), field.getValue())) {
                     matches = false;
                     break;
                 }
@@ -118,15 +158,68 @@ final class JSONRecordMapping {
         return false;
     }
 
+    private static boolean matchesFieldCriterion(JsonNode actual, JsonNode expected) {
+        if (!expected.isObject()) {
+            return equalValue(actual, expected);
+        }
+        BigDecimal value = decimalValue(actual);
+        if (value == null) {
+            return false;
+        }
+        Iterator<Map.Entry<String, JsonNode>> operators = expected.fields();
+        while (operators.hasNext()) {
+            Map.Entry<String, JsonNode> operator = operators.next();
+            if (!matchesNumericOperator(value, operator.getKey(), operator.getValue())) {
+                return false;
+            }
+        }
+        return true;
+    }
+
+    private static boolean matchesNumericOperator(BigDecimal value, String operator, JsonNode operand) {
+        switch (operator) {
+            case "in":
+                return containsNumber(operand, value);
+            case "notIn":
+                return !containsNumber(operand, value);
+            case "gt":
+                return value.compareTo(operand.decimalValue()) > 0;
+            case "gte":
+                return value.compareTo(operand.decimalValue()) >= 0;
+            case "lt":
+                return value.compareTo(operand.decimalValue()) < 0;
+            case "lte":
+                return value.compareTo(operand.decimalValue()) <= 0;
+            default:
+                return false;
+        }
+    }
+
+    private static boolean containsNumber(JsonNode numbers, BigDecimal value) {
+        for (JsonNode number : numbers) {
+            if (value.compareTo(number.decimalValue()) == 0) {
+                return true;
+            }
+        }
+        return false;
+    }
+
     private static boolean equalValue(JsonNode actual, JsonNode expected) {
         if (!expected.isNumber()) {
             return actual.equals(expected);
         }
+        BigDecimal value = decimalValue(actual);
+        return value != null && value.compareTo(expected.decimalValue()) == 0;
+    }
+
+    private static BigDecimal decimalValue(JsonNode value) {
+        if (!value.isNumber() && !value.isTextual()) {
+            return null;
+        }
         try {
-            return (actual.isNumber() || actual.isTextual())
-                    && new BigDecimal(actual.asText().trim()).compareTo(expected.decimalValue()) == 0;
+            return new BigDecimal(value.asText().trim());
         } catch (NumberFormatException e) {
-            return false;
+            return null;
         }
     }
 
